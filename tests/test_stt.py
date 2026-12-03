@@ -188,6 +188,37 @@ class TestTranscribeConvenienceFunction:
         mock.assert_called_once()
 
 
+class TestWhisperSTTMetadata:
+    """STT returns segment metadata for hallucination guards."""
+
+    def setup_method(self):
+        WhisperSTT._engine = None
+        WhisperSTT._engine_key = None
+
+    def teardown_method(self):
+        WhisperSTT._engine = None
+        WhisperSTT._engine_key = None
+
+    def test_transcribe_includes_hallucination_meta(self):
+        seg = types.SimpleNamespace(
+            text=" desliga a luz",
+            no_speech_prob=0.82,
+            avg_logprob=-0.3,
+            compression_ratio=1.1,
+        )
+        info = types.SimpleNamespace(language="pt", language_probability=0.99)
+        engine = MagicMock()
+        engine.transcribe.return_value = (iter([seg]), info)
+        with patch("src.pipeline.stt._make_engine", return_value=engine):
+            result = WhisperSTT.transcribe(np.zeros(16000, dtype=np.int16))
+
+        assert result.success is True
+        assert result.data == "desliga a luz"
+        assert result.meta["no_speech_prob"] == 0.82
+        assert result.meta["segments"] == 1
+        assert result.meta["language"] == "pt"
+
+
 class TestWhisperSTTThreadSafety:
     """Test WhisperSTT thread-safe model loading."""
 

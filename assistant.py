@@ -1554,6 +1554,57 @@ class PhantasmaPipeline:
         logger.debug("Dropped audio chunk: we were speaking")
         return True
 
+    @staticmethod
+    def _is_actuator_command(text: str) -> bool:
+        """True when text looks like a device-actuating command.
+
+        Read-only status queries are intentionally excluded. This feeds the STT
+        hallucination guard: on 2026-12-02 a false wake + Whisper hallucination
+        produced "Desliga o luz...." from 1.1s/1.9s of silence and turned off
+        two Tuya lights.
+        """
+        from text_norm import fold
+
+        folded = fold(text or "")
+        actuator_verbs = (
+            "liga", "ligar", "ligue",
+            "acende", "acender", "acenda",
+            "ativa", "ativar", "ative",
+            "desliga", "desligar", "desligue",
+            "apaga", "apagar", "apague",
+            "desativa", "desativar", "desative",
+        )
+        return any(
+            re.search(rf"\b{re.escape(v)}\b", folded) for v in actuator_verbs
+        )
+
+    def _stt_actuator_guard(
+        self, text: str, audio_seconds: float, stt_meta: dict | None
+    ) -> str | None:
+        """Block likely hallucinated actuator commands from short/silent audio.
+
+        Returns a reason string when the command should be rejected, else None.
+        """
+        min_s = float(getattr(config.pipeline, "stt_actuator_guard_min_s", 0.0) or 0.0)
+        max_nsp = float(
+            getattr(config.pipeline, "stt_actuator_guard_no_speech_prob", 0.0) or 0.0
+        )
+        if min_s <= 0 and max_nsp <= 0:
+            return None
+        if not self._is_actuator_command(text):
+            return None
+
+        meta = stt_meta or {}
+        no_speech_prob = float(meta.get("no_speech_prob", 0.0) or 0.0)
+        reasons = []
+        if min_s > 0 and audio_seconds < min_s:
+            reasons.append(f"audio={audio_seconds:.2f}s<{min_s:.2f}s")
+        if max_nsp > 0 and no_speech_prob >= max_nsp:
+            reasons.append(f"no_speech_prob={no_speech_prob:.2f}>={max_nsp:.2f}")
+        if not reasons:
+            return None
+        return ", ".join(reasons)
+
     def _process_speech(self):
         """Process collected speech through STT -> LLM -> TTS -> Playback.
 
@@ -1604,6 +1655,19 @@ class PhantasmaPipeline:
             return
 
         logger.info(f"User said: {text}")
+
+        audio_seconds = len(speech_audio) / config.audio.sample_rate
+        guard_reason = self._stt_actuator_guard(
+            text, audio_seconds, getattr(stt_result, "meta", None)
+        )
+        if guard_reason:
+            logger.warning(
+                "STT actuator guard blocked command: text=%r %s",
+                text,
+                guard_reason,
+            )
+            self._speak("Não percebi bem. Podes repetir?")
+            return
 
         # Check skills first (intercept ++/-- before LLM). Skill responses
         # are spoken and returned early — no feedback window is opened so a

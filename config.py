@@ -151,6 +151,12 @@ class PipelineConfig:
 
     queue_maxsize: int = 10
     stt_max_audio_seconds: int = 30
+    # Guardrail for Whisper hallucinations on short/silent audio that match
+    # actuator commands (e.g. "desliga a luz"). 2026-12 incidents: 1.1s and 1.9s
+    # of captured noise produced "Desliga o luz...." and turned off two Tuya lights.
+    # 0 disables either guard.
+    stt_actuator_guard_min_s: float = 2.0
+    stt_actuator_guard_no_speech_prob: float = 0.6
 
 
 @dataclass
@@ -812,6 +818,18 @@ class Config:
         )
         cfg.pipeline.stt_max_audio_seconds = int(
             os.getenv("STT_MAX_AUDIO_SECONDS", str(cfg.pipeline.stt_max_audio_seconds))
+        )
+        cfg.pipeline.stt_actuator_guard_min_s = float(
+            os.getenv(
+                "STT_ACTUATOR_GUARD_MIN_S",
+                str(cfg.pipeline.stt_actuator_guard_min_s),
+            )
+        )
+        cfg.pipeline.stt_actuator_guard_no_speech_prob = float(
+            os.getenv(
+                "STT_ACTUATOR_GUARD_NO_SPEECH_PROB",
+                str(cfg.pipeline.stt_actuator_guard_no_speech_prob),
+            )
         )
 
         # STT

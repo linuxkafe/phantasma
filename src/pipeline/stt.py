@@ -166,7 +166,25 @@ class WhisperSTT:
             # Split, not join: real segments already carry a trailing space,
             # and joining with " " as well produces a double space in every
             # gap. `" ".join(s.text for s in ...)` is the trap.
+            segments = list(segments)
             text = "".join(seg.text for seg in segments).strip()
+            no_speech_prob = (
+                max((getattr(s, "no_speech_prob", 0.0) or 0.0) for s in segments)
+                if segments
+                else 1.0
+            )
+            avg_logprob = (
+                sum(getattr(s, "avg_logprob", 0.0) or 0.0 for s in segments)
+                / len(segments)
+                if segments
+                else 0.0
+            )
+            compression_ratio = (
+                sum(getattr(s, "compression_ratio", 0.0) or 0.0 for s in segments)
+                / len(segments)
+                if segments
+                else 0.0
+            )
 
             # Apply domain-specific phonetic fixes (mis-transcriptions of
             # common phrases, e.g. "não é que está ótimo" -> "como está o
@@ -195,11 +213,22 @@ class WhisperSTT:
 
             duration_ms = (time.perf_counter() - start) * 1000
             detected = getattr(info, "language", None) or lang or "unknown"
+            meta = {
+                "language": detected,
+                "language_probability": float(
+                    getattr(info, "language_probability", 0.0) or 0.0
+                ),
+                "no_speech_prob": float(no_speech_prob),
+                "avg_logprob": float(avg_logprob),
+                "compression_ratio": float(compression_ratio),
+                "segments": len(segments),
+            }
             logger.info(
                 f"STT transcribed: '{text[:100]}...' "
-                f"(lang={detected}, {duration_ms:.0f}ms)"
+                f"(lang={detected}, {duration_ms:.0f}ms, "
+                f"no_speech_prob={meta['no_speech_prob']:.2f})"
             )
-            return Result.ok(text, duration_ms=duration_ms)
+            return Result.ok(text, duration_ms=duration_ms, meta=meta)
 
         except Exception as e:
             duration_ms = (time.perf_counter() - start) * 1000

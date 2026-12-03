@@ -29,38 +29,46 @@ class Result:
         data: Result data on success (type varies by stage).
         error: Error message on failure.
         duration_ms: Operation duration in milliseconds.
+        meta: Optional stage metadata (confidence, probabilities, etc.).
     """
 
     success: bool
     data: Any = None
     error: Optional[str] = None
     duration_ms: float = 0.0
+    meta: Optional[dict] = None
 
     @classmethod
-    def ok(cls, data: Any, duration_ms: float = 0.0) -> "Result":
+    def ok(
+        cls, data: Any, duration_ms: float = 0.0, meta: Optional[dict] = None
+    ) -> "Result":
         """Create successful result.
 
         Args:
             data: Result data.
             duration_ms: Optional duration in milliseconds.
+            meta: Optional stage metadata.
 
         Returns:
             Result with success=True.
         """
-        return cls(success=True, data=data, duration_ms=duration_ms)
+        return cls(success=True, data=data, duration_ms=duration_ms, meta=meta)
 
     @classmethod
-    def fail(cls, error: str, duration_ms: float = 0.0) -> "Result":
+    def fail(
+        cls, error: str, duration_ms: float = 0.0, meta: Optional[dict] = None
+    ) -> "Result":
         """Create failed result.
 
         Args:
             error: Error message.
             duration_ms: Optional duration in milliseconds.
+            meta: Optional stage metadata.
 
         Returns:
             Result with success=False.
         """
-        return cls(success=False, error=error, duration_ms=duration_ms)
+        return cls(success=False, error=error, duration_ms=duration_ms, meta=meta)
 
 
 T = TypeVar("T")
