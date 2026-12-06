@@ -746,6 +746,47 @@ def _copied_phrase(text: str, recent) -> str:
     return ""
 
 
+# Common English words that should not appear in PT-PT posts. Small on purpose:
+# only high-signal words from real mixed-language leaks (2026-12-06 caturday).
+_ENGLISH_LEAK_WORDS = frozenset(
+    "you your my her his their our she he they we it its when what where with from "
+    "just dont never always something anything someone everyone knock off hey "
+    "cat cats dog dogs the and but not into over under this that".split()
+)
+_STRONG_ENGLISH_LEAK = frozenset(
+    "hey you your my our their knock off the with when what where this that".split()
+)
+
+
+def _foreign_language_leak(text: str) -> str:
+    """Return leaked English tokens, or '' when the post reads as PT."""
+    folded = _fold(text)
+    hits = []
+    for w in re.findall(r"\w+", folded):
+        if w in _ENGLISH_LEAK_WORDS and w not in hits:
+            hits.append(w)
+    strong = [w for w in hits if w in _STRONG_ENGLISH_LEAK]
+    if len(hits) >= 2 or strong:
+        return " ".join(hits[:4])
+    return ""
+
+
+def _subject_leak(text: str, subject: str) -> str:
+    """A phrase copied from the source subject (not just the theme).
+
+    2026-12-06: the caturday post lifted/translated a quoted source phrase.
+    """
+    if not subject:
+        return ""
+    src = re.sub(r"^\s*\[[^\]]+\]\s*", "", subject)
+    mine = _shingles(text)
+    src_grams = _shingles(src)
+    shared = mine & src_grams
+    if shared:
+        return max(shared, key=len)
+    return ""
+
+
 def _tag_key(raw: str) -> str:
     """Comparable form of a hashtag: folded, punctuation-free, no #."""
     tag = re.sub(r"[^\w]", "", _fold(raw or ""), flags=re.UNICODE)
@@ -1115,6 +1156,10 @@ def _tidy_post(text: str) -> str:
     # chunks. The theme tags are appended afterwards, and only those. `\w*`
     # also removes a lone "#" -- the 2026-11-18 sample ended with one.
     text = re.sub(r"(?<!\w)#\w*", " ", text)
+    # The prompt forbids quotes. Models also use them to smuggle source
+    # snippets/captions ("Hey, you, in the fur coat..." from a caturday post).
+    text = text.replace("“", "").replace("”", "").replace("«", "").replace("»", "")
+    text = text.replace('"', "")
     text = re.sub(r"\s*\n\s*", " ", text)
     text = re.sub(r"\s{2,}", " ", text)
     text = re.sub(r"\s+([,.;:!?])", r"\1", text)
@@ -1260,6 +1305,24 @@ def _generate_reflective_post() -> str:
                 f"[Mastodon Skill] subject {entry[:40]!r} produced a copy "
                 f"(overlap={overlap:.2f}, phrase={copied or '-'}), trying the "
                 "next subject",
+                flush=True,
+            )
+            continue
+        foreign = _foreign_language_leak(text)
+        if foreign:
+            duplicates += 1
+            print(
+                f"[Mastodon Skill] subject {entry[:40]!r} leaked foreign text "
+                f"({foreign}), trying the next subject",
+                flush=True,
+            )
+            continue
+        leak = _subject_leak(text, entry)
+        if leak:
+            duplicates += 1
+            print(
+                f"[Mastodon Skill] subject {entry[:40]!r} copied the source "
+                f"({leak}), trying the next subject",
                 flush=True,
             )
             continue

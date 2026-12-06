@@ -958,3 +958,60 @@ def test_publishing_records_the_post(monkeypatch):
 
     assert asyncio.run(mastodon._post_status(NEW_POST)) is True
     assert remembered == [NEW_POST]
+
+
+def test_tidy_post_strips_quotes_leftover_from_source():
+    raw = 'A frase repete-se: "Hey, você, na capa de pelo, cala a boca." E fica.'
+    assert '"' not in mastodon._tidy_post(raw)
+    assert mastodon._tidy_post(raw) == (
+        "A frase repete-se: Hey, você, na capa de pelo, cala a boca. E fica."
+    )
+
+
+def test_foreign_language_leak_catches_mixed_english():
+    leak = mastodon._foreign_language_leak("Hey, você, na capa de pelo, cala a boca.")
+    assert "hey" in leak
+
+
+def test_foreign_language_leak_ignores_portuguese():
+    assert mastodon._foreign_language_leak(
+        "A voz do gato ecoa no silêncio da sala e repete o gesto."
+    ) == ""
+
+
+def test_subject_leak_catches_copied_source_phrase():
+    subject = "[#caturday] When my BFf's cat does something annoying she says knock it off"
+    text = "When my BFf cat does something annoying she says knock it off na sala."
+    assert mastodon._subject_leak(text, subject) != ""
+
+
+def test_generation_rejects_foreign_language_leak(monkeypatch):
+    _stub_sources(monkeypatch, with_tags=True)
+    monkeypatch.setattr(
+        mastodon, "_fetch_trending_tags", lambda: ["caturday"]
+    )
+    monkeypatch.setattr(
+        mastodon,
+        "_fetch_trend_research",
+        lambda _tags: [
+            ("caturday", [
+                "When my BFf’s cat does something annoying she says",
+                "A sleepy cat on a warm chair in the afternoon",
+            ])
+        ],
+    )
+    monkeypatch.setattr(mastodon, "_recent_posts", lambda: [])
+
+    texts = iter(
+        [
+            'A voz do gato ecoa. "Hey, you, in the fur coat, knock it off." Eco vazio.',
+            "O pelo do gato guarda o cheiro da madeira da cadeira. "
+            "A garra marca o pano e solta um fio solto.",
+        ]
+    )
+    monkeypatch.setattr(mastodon, "_generate_once", lambda _prompt: next(texts))
+
+    result = mastodon._generate_reflective_post()
+
+    assert "Hey" not in result
+    assert "madeira da cadeira" in result
