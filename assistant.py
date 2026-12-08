@@ -1594,6 +1594,8 @@ class PhantasmaPipeline:
         if not self._is_actuator_command(text):
             return None
 
+        from text_norm import fold
+
         meta = stt_meta or {}
         no_speech_prob = float(meta.get("no_speech_prob", 0.0) or 0.0)
         reasons = []
@@ -1601,6 +1603,43 @@ class PhantasmaPipeline:
             reasons.append(f"audio={audio_seconds:.2f}s<{min_s:.2f}s")
         if max_nsp > 0 and no_speech_prob >= max_nsp:
             reasons.append(f"no_speech_prob={no_speech_prob:.2f}>={max_nsp:.2f}")
+
+        folded = fold(text or "")
+        words = re.findall(r"\w+", folded, flags=re.UNICODE)
+        actuator_verbs = (
+            "liga", "ligar", "ligue",
+            "acende", "acender", "acenda",
+            "ativa", "ativar", "ative",
+            "desliga", "desligar", "desligue",
+            "apaga", "apagar", "apague",
+            "desativa", "desativar", "desative",
+        )
+        actuator_hits = sum(
+            len(re.findall(rf"\b{re.escape(v)}\b", folded)) for v in actuator_verbs
+        )
+
+        # 2026-12-07: 21.9s of noise produced a 60+ word repetitive Whisper
+        # hallucination ("Acende o luz... Coloque a mão na mesa..." repeated) with
+        # no_speech_prob=0.41, which bypassed the short-audio/no_speech guards and
+        # turned on two Tuya lights. Real actuator commands are short.
+        if len(words) > 25:
+            reasons.append(f"actuator_text_too_long words={len(words)}")
+        if actuator_hits > 3:
+            reasons.append(f"actuator_verbs_repeated count={actuator_hits}")
+        if len(words) >= 10:
+            unique_ratio = len(set(words)) / len(words)
+            if unique_ratio < 0.40:
+                reasons.append(f"repetitive unique_ratio={unique_ratio:.2f}")
+
+        compression_ratio = float(meta.get("compression_ratio", 0.0) or 0.0)
+        avg_logprob = float(meta.get("avg_logprob", 0.0) or 0.0)
+        # Only use decoder-quality signals as corroboration for non-trivial
+        # utterances; avoids blocking a short clear "liga a luz da sala".
+        if len(words) >= 8 and compression_ratio >= 2.4:
+            reasons.append(f"compression_ratio={compression_ratio:.2f}>=2.40")
+        if len(words) >= 8 and avg_logprob != 0.0 and avg_logprob <= -1.0:
+            reasons.append(f"avg_logprob={avg_logprob:.2f}<=-1.00")
+
         if not reasons:
             return None
         return ", ".join(reasons)

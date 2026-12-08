@@ -74,3 +74,34 @@ def test_guard_disabled_when_thresholds_zero(monkeypatch):
     monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_no_speech_prob", 0.0)
     reason = _guard(_fake_assistant(), "Desliga o luz.", 0.5, {"no_speech_prob": 0.99})
     assert reason is None
+
+
+def test_guard_blocks_repetitive_long_actuator_hallucination(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_min_s", 2.0)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_no_speech_prob", 0.6)
+    text = (
+        "Acende o luz. O que faz? Coloque a mão na mesa. Vise o luz. "
+        "Acende o luz. Coloque a mão na mesa. Acende o luz. Vise o luz. "
+        "Coloque a mão na mesa. Se o luz não está concluído, não é preciso começar a fazer. "
+        "Encontre a primeira parte do cont原. O cont原 está evitado. Eu vou colocar o cont原."
+    )
+    meta = {
+        "no_speech_prob": 0.41,
+        "avg_logprob": -0.8,
+        "compression_ratio": 2.8,
+    }
+    reason = _guard(_fake_assistant(), text, 21.9, meta)
+    assert reason is not None
+    assert "actuator_text_too_long" in reason or "repetitive" in reason
+
+
+def test_guard_allows_short_natural_actuator_command(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_min_s", 2.0)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_no_speech_prob", 0.6)
+    reason = _guard(
+        _fake_assistant(),
+        "liga a luz da sala por favor",
+        2.8,
+        {"no_speech_prob": 0.02, "avg_logprob": -0.2, "compression_ratio": 1.2},
+    )
+    assert reason is None
