@@ -95,6 +95,19 @@ def test_guard_blocks_repetitive_long_actuator_hallucination(monkeypatch):
     assert "actuator_text_too_long" in reason or "repetitive" in reason
 
 
+def test_guard_blocks_mixed_hallucination_with_repeated_actuator(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_min_s", 2.0)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_no_speech_prob", 0.6)
+    text = "Acende o luz. Aonde está o assistente? Acende a luz do quarto. Acende a luz do quarto."
+    meta = {
+        "no_speech_prob": 0.16,
+        "avg_logprob": -0.4,
+        "compression_ratio": 1.5,
+    }
+    reason = _guard(_fake_assistant(), text, 17.2, meta)
+    assert reason is not None
+
+
 def test_guard_allows_short_natural_actuator_command(monkeypatch):
     monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_min_s", 2.0)
     monkeypatch.setattr(assistant.config.pipeline, "stt_actuator_guard_no_speech_prob", 0.6)

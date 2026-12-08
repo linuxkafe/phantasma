@@ -1622,14 +1622,24 @@ class PhantasmaPipeline:
         # hallucination ("Acende o luz... Coloque a mão na mesa..." repeated) with
         # no_speech_prob=0.41, which bypassed the short-audio/no_speech guards and
         # turned on two Tuya lights. Real actuator commands are short.
+        # 2026-12-08: 17.2s false wake produced a 17-word mixed hallucination
+        # ("Acende o luz. Aonde está o assistente? Acende a luz do quarto..."),
+        # 3 actuator hits, unique_ratio 0.53 — slipped past old thresholds.
         if len(words) > 25:
             reasons.append(f"actuator_text_too_long words={len(words)}")
-        if actuator_hits > 3:
-            reasons.append(f"actuator_verbs_repeated count={actuator_hits}")
         if len(words) >= 10:
             unique_ratio = len(set(words)) / len(words)
-            if unique_ratio < 0.40:
+            if unique_ratio < 0.60:
                 reasons.append(f"repetitive unique_ratio={unique_ratio:.2f}")
+        # Repeated actuator verbs with low lexical diversity => hallucination.
+        # Guarded by ratio so a legitimate multi-device command ("acende sala,
+        # liga ventoinha, apaga quarto") is not blocked.
+        if actuator_hits >= 3 and len(words) >= 8:
+            unique_ratio = len(set(words)) / len(words)
+            if unique_ratio < 0.75:
+                reasons.append(
+                    f"actuator_verbs_repeated count={actuator_hits} unique_ratio={unique_ratio:.2f}"
+                )
 
         compression_ratio = float(meta.get("compression_ratio", 0.0) or 0.0)
         avg_logprob = float(meta.get("avg_logprob", 0.0) or 0.0)
