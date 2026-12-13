@@ -1680,9 +1680,10 @@ class PhantasmaPipeline:
             return None
         if max_s > 0 and audio_seconds > max_s:
             return None
+        cap = f"<={max_s:.2f}s" if max_s > 0 else " (no duration cap)"
         return (
             f"no_speech_prob={no_speech_prob:.2f}>={prob:.2f}, "
-            f"audio={audio_seconds:.2f}s<={max_s:.2f}s"
+            f"audio={audio_seconds:.2f}s{cap}"
         )
 
     def _process_speech(self):

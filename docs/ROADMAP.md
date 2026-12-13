@@ -1519,3 +1519,45 @@ sexta custou o mesmo que a primeira. O momento para parar a repetir não é o
 esforço, é a **ausência de um mecanismo novo**: quando o que se varia não muda o
 que se observa, a variation deixou de ser o instrumento. Passar a varyar a
 hipótese (canal) foi correcto; voltar a variar o gesto (power cycle) não era.
+
+---
+
+## 2026-12-13 — A casa falou sozinha para uma frase que ninguém disse
+
+Duas vezes no mesmo dia, o dono ouviu a casa a responder a nada: 08:05 e 17:39.
+Em ambas, a palavra de acordar disparou com 0.84 e 0.81 numa sala vazia,
+recolheu **1.0 s** de silêncio, e o Whisper inventou a mesma frase —
+
+```
+STT transcribed: 'Não confundir....' (no_speech_prob=0.79 / 0.78)
+User said: Não confundir.
+A pesquisar na web: 'Não confundir.'
+IA: ...
+```
+
+O guarda de actuadores não a apanhou porque a frase não pede para ligar nada:
+não é um comando, é uma alucinação. E o guarda só olha para comandos de
+actuadores, por desenho. O resultado foi pior do que um rádio ligado: a casa
+pesquisou na web, chamou o modelo e falou durante segundos. **Hoje não houve
+nenhuma actuação Tuya** — o dano foi fala, não relé.
+
+### O sinal que separa, e o que não separa
+
+Os scores da palavra de acordar **não** separam estes casos dos verdadeiros:
+nesta mesma journal, comandos reais dispararam a 0.76-0.83 e os falsos a
+0.70-0.84. Subir o limiar tornaria a palavra de acordar pouco fiável — o
+problema trocava de lado. O que separa é o `no_speech_prob` que o próprio
+Whisper devolve: as frases inventadas deram 0.78-0.79 (e 0.85 num caso
+anterior), os comandos reais deram **0.00**.
+
+Por isso o guarda novo é geral, não de actuadores: se `no_speech_prob >= 0.70`
+**e** o áudio tem `<= 4 s`, a utterance é ignorada — sem skills, sem LLM, sem
+voz. O limite de duração existe para não deitar fora um pedido real longo que
+tenha um troço silencioso, já que o valor é o máximo por segmento. Não se
+responde «Não percebi»: a resposta certa ao silêncio é silêncio.
+
+Os limiares vivem em `PipelineConfig` e são sobreponíveis por
+`STT_SILENCE_GUARD_NO_SPEECH_PROB` / `STT_SILENCE_GUARD_MAX_S`; `0` desliga.
+Isto **não** impede a palavra de acordar de disparar em falso — impede que o
+disparo se transforme numa resposta. O «Sim.» do greeting continua a ouvir-se
+no momento do disparo; é a única parte que fica.
