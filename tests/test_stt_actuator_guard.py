@@ -118,3 +118,68 @@ def test_guard_allows_short_natural_actuator_command(monkeypatch):
         {"no_speech_prob": 0.02, "avg_logprob": -0.2, "compression_ratio": 1.2},
     )
     assert reason is None
+
+
+# --- Silence guard: a false wake + 1s of room tone must not become a request.
+
+
+def test_silence_guard_blocks_invented_phrase_from_one_second_of_silence(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_no_speech_prob", 0.70)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_max_s", 4.0)
+    reason = PhantasmaPipeline._stt_silence_guard(1.0, {"no_speech_prob": 0.79})
+    assert reason is not None
+    assert "no_speech_prob" in reason
+
+
+def test_silence_guard_allows_real_short_command(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_no_speech_prob", 0.70)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_max_s", 4.0)
+    assert PhantasmaPipeline._stt_silence_guard(1.0, {"no_speech_prob": 0.00}) is None
+
+
+def test_silence_guard_allows_long_utterance_with_a_quiet_segment(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_no_speech_prob", 0.70)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_max_s", 4.0)
+    assert PhantasmaPipeline._stt_silence_guard(20.0, {"no_speech_prob": 0.90}) is None
+
+
+def test_silence_guard_disabled_when_prob_zero(monkeypatch):
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_no_speech_prob", 0.0)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_max_s", 4.0)
+    assert PhantasmaPipeline._stt_silence_guard(1.0, {"no_speech_prob": 0.99}) is None
+
+
+def test_process_speech_ignores_silence_without_speaking_or_calling_llm(monkeypatch):
+    """Regression for 2026-12-13 08:05 and 17:39: false wake, 1s of room tone,
+    Whisper invented 'Não confundir.', and the assistant answered it out loud."""
+    import numpy as np
+
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_no_speech_prob", 0.70)
+    monkeypatch.setattr(assistant.config.pipeline, "stt_silence_guard_max_s", 4.0)
+    monkeypatch.setattr(
+        assistant,
+        "stt_transcribe",
+        lambda _audio: assistant.Result.ok(
+            "Não confundir.",
+            meta={"no_speech_prob": 0.79, "avg_logprob": -0.5, "compression_ratio": 1.2},
+        ),
+    )
+    monkeypatch.setattr(assistant, "log_stage", lambda *_args, **_kwargs: None)
+
+    calls = []
+
+    def _boom(*_args, **_kwargs):
+        calls.append("called")
+        raise AssertionError("silence must not reach skills or the LLM")
+
+    obj = types.SimpleNamespace()
+    obj._speech_frames = [np.ones(16000, dtype=np.int16)]
+    obj._stt_silence_guard = PhantasmaPipeline._stt_silence_guard
+    obj._stt_actuator_guard = PhantasmaPipeline._stt_actuator_guard
+    obj._is_actuator_command = PhantasmaPipeline._is_actuator_command
+    obj._execute_with_paused_shared_audio = _boom
+    obj._respond_with_llm = _boom
+    obj._speak = _boom
+
+    PhantasmaPipeline._process_speech(obj)
+    assert calls == []

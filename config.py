@@ -158,6 +158,15 @@ class PipelineConfig:
     stt_actuator_guard_min_s: float = 2.0
     stt_actuator_guard_no_speech_prob: float = 0.6
 
+    # Ignore an utterance Whisper itself says is not speech. A false wake in an
+    # empty room collects ~1s of silence and Whisper invents a sentence
+    # ("Não confundir." on 2026-12-13 08:05 and 17:39, no_speech_prob 0.78/0.79;
+    # "Desliga o luz." at 0.85). Real commands in the same journal scored 0.00,
+    # so the distributions do not overlap. The duration cap is what keeps a long
+    # real utterance with one quiet segment from being discarded. 0 disables.
+    stt_silence_guard_no_speech_prob: float = 0.70
+    stt_silence_guard_max_s: float = 4.0
+
 
 @dataclass
 class STTConfig:
@@ -829,6 +838,18 @@ class Config:
             os.getenv(
                 "STT_ACTUATOR_GUARD_NO_SPEECH_PROB",
                 str(cfg.pipeline.stt_actuator_guard_no_speech_prob),
+            )
+        )
+        cfg.pipeline.stt_silence_guard_no_speech_prob = float(
+            os.getenv(
+                "STT_SILENCE_GUARD_NO_SPEECH_PROB",
+                str(cfg.pipeline.stt_silence_guard_no_speech_prob),
+            )
+        )
+        cfg.pipeline.stt_silence_guard_max_s = float(
+            os.getenv(
+                "STT_SILENCE_GUARD_MAX_S",
+                str(cfg.pipeline.stt_silence_guard_max_s),
             )
         )
 

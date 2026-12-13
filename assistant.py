@@ -1654,6 +1654,37 @@ class PhantasmaPipeline:
             return None
         return ", ".join(reasons)
 
+    @staticmethod
+    def _stt_silence_guard(audio_seconds: float, stt_meta: dict | None) -> str | None:
+        """Return a reason when Whisper says this utterance was not speech.
+
+        A false wake in an empty room leaves ~1s of room tone in the buffer.
+        Whisper does not return nothing for that: it invents a short sentence
+        ("Não confundir.") with a high no_speech_prob, and the assistant answers
+        it. Measured on 2026-12-13: the invented lines scored 0.78-0.85 while
+        real commands in the same journal scored 0.00, so this signal separates
+        them even when the wake-word score does not.
+
+        Deliberately silent: when nothing was said, speaking is the bug. The
+        duration cap keeps a long real request with one quiet stretch from
+        being thrown away, because `no_speech_prob` is the max over segments.
+        """
+        prob = float(
+            getattr(config.pipeline, "stt_silence_guard_no_speech_prob", 0.0) or 0.0
+        )
+        max_s = float(getattr(config.pipeline, "stt_silence_guard_max_s", 0.0) or 0.0)
+        if prob <= 0:
+            return None
+        no_speech_prob = float((stt_meta or {}).get("no_speech_prob", 0.0) or 0.0)
+        if no_speech_prob < prob:
+            return None
+        if max_s > 0 and audio_seconds > max_s:
+            return None
+        return (
+            f"no_speech_prob={no_speech_prob:.2f}>={prob:.2f}, "
+            f"audio={audio_seconds:.2f}s<={max_s:.2f}s"
+        )
+
     def _process_speech(self):
         """Process collected speech through STT -> LLM -> TTS -> Playback.
 
@@ -1703,9 +1734,23 @@ class PhantasmaPipeline:
             logger.info("STT returned empty text")
             return
 
+        audio_seconds = len(speech_audio) / config.audio.sample_rate
+        silence_reason = self._stt_silence_guard(
+            audio_seconds, getattr(stt_result, "meta", None)
+        )
+        if silence_reason:
+            # Not even "Não percebi": the correct answer to silence is silence.
+            # The old path answered the hallucination and, on 2026-12-13, spoke
+            # a 7s philosophical reply and ran a web search for "Não confundir."
+            logger.warning(
+                "STT silence guard ignored utterance: text=%r %s",
+                text,
+                silence_reason,
+            )
+            return
+
         logger.info(f"User said: {text}")
 
-        audio_seconds = len(speech_audio) / config.audio.sample_rate
         guard_reason = self._stt_actuator_guard(
             text, audio_seconds, getattr(stt_result, "meta", None)
         )
