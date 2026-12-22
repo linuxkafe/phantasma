@@ -312,6 +312,7 @@ def test_persona_with_vegan_ethics_gets_an_abolitionist_stance():
     )
     assert "abolicionista" in stance
     assert "sermão" in stance
+    assert "nunca afirmes que algo vegan" in stance.lower()
 
 
 def test_prompt_carries_the_position_and_asks_for_it():
@@ -375,6 +376,52 @@ def test_generation_does_not_demand_the_position_from_an_unrelated_subject(monke
 
     assert mastodon._generate_reflective_post() == text
     assert "POSIÇÃO" not in prompts[0]
+
+
+def test_generation_rejects_inverted_vegan_claim(monkeypatch):
+    _stub_sources(monkeypatch, recent=[], subjects=["Carne de laboratório", "Um gato"])
+    monkeypatch.setattr(mastodon, "POST_CANDIDATES", 2)
+    monkeypatch.setattr(
+        mastodon,
+        "_persona",
+        lambda: "Express vegan and abolitionist ethics as self-evident realities",
+    )
+    monkeypatch.setattr(
+        mastodon,
+        "_generate_once",
+        lambda _p: "O mercado vegan é uma continuidade da exploração animal.",
+    )
+    assert mastodon._generate_reflective_post() == ""
+
+
+def test_trends_scope_global_uses_federated_instance(monkeypatch):
+    monkeypatch.setattr(mastodon, "TRENDS_ENABLED", True)
+    monkeypatch.setattr(mastodon, "TRENDS_SCOPE", "global")
+    monkeypatch.setattr(mastodon, "TRENDS_GLOBAL_URL", "https://fed.example")
+    monkeypatch.setattr(mastodon, "INSTANCE_URL", "https://local.example")
+
+    calls = []
+
+    def fake(base, limit=8):
+        calls.append((base, limit))
+        return ["vegan"] if "fed.example" in base else ["localtag"]
+
+    monkeypatch.setattr(mastodon, "_fetch_trending_tags_from", fake)
+    assert mastodon._fetch_trending_tags(limit=5) == ["vegan"]
+    assert calls == [("https://fed.example", 5)]
+
+
+def test_trends_scope_both_merges_global_then_local(monkeypatch):
+    monkeypatch.setattr(mastodon, "TRENDS_ENABLED", True)
+    monkeypatch.setattr(mastodon, "TRENDS_SCOPE", "both")
+    monkeypatch.setattr(mastodon, "TRENDS_GLOBAL_URL", "https://fed.example")
+    monkeypatch.setattr(mastodon, "INSTANCE_URL", "https://local.example")
+
+    def fake(base, limit=8):
+        return ["News", "Vegan"] if "fed.example" in base else ["vegan", "porto"]
+
+    monkeypatch.setattr(mastodon, "_fetch_trending_tags_from", fake)
+    assert mastodon._fetch_trending_tags(limit=8) == ["News", "Vegan", "porto"]
 
 
 def test_generation_asks_for_the_position_when_the_subject_carries_it(monkeypatch):
@@ -588,6 +635,8 @@ def test_generation_researches_the_trends_once(monkeypatch):
     """Research is paid for once per post, not once per candidate."""
     _stub_sources(monkeypatch, recent=[OLD_POST])
     monkeypatch.setattr(mastodon, "POST_CANDIDATES", 2)
+    monkeypatch.setattr(mastodon, "TRENDS_SCOPE", "local")
+    monkeypatch.setattr(mastodon, "INSTANCE_URL", "https://local.example")
 
     researched = []
 
@@ -616,6 +665,7 @@ def test_generation_retries_past_a_cliche_candidate(monkeypatch):
     _stub_sources(
         monkeypatch, recent=[], subjects=["GTA VI adiado", "Um gato de bronze"]
     )
+    monkeypatch.setattr(mastodon, "TRENDS_SCOPE", "local")
     monkeypatch.setattr(mastodon, "POST_CANDIDATES", 2)
 
     worse = "O tempo e a sombra do relógio. O rio e o silêncio."

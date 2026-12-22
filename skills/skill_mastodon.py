@@ -62,6 +62,18 @@ TRENDS_ENABLED = (
     if isinstance(_trends_raw, bool)
     else str(_trends_raw).lower() in ("1", "true", "yes")
 )
+TRENDS_SCOPE = str(
+    getattr(config, "MASTODON_TRENDS_SCOPE", os.getenv("MASTODON_TRENDS_SCOPE", "local"))
+).strip().lower()
+if TRENDS_SCOPE not in ("local", "global", "both"):
+    TRENDS_SCOPE = "local"
+TRENDS_GLOBAL_URL = str(
+    getattr(
+        config,
+        "MASTODON_TRENDS_GLOBAL_URL",
+        os.getenv("MASTODON_TRENDS_GLOBAL_URL", "https://mastodon.social"),
+    )
+).rstrip("/")
 POST_CANDIDATES = max(
     1,
     int(
@@ -482,17 +494,16 @@ def _remember_post(text: str) -> None:
 
 # --- what the instance is talking about right now ---------------------------
 
-def _fetch_trending_tags(limit: int = 8) -> list:
-    """Trending hashtags, without the '#'. Public endpoint, no token needed."""
-    if not TRENDS_ENABLED:
+def _fetch_trending_tags_from(base_url: str, limit: int = 8) -> list:
+    """Trending hashtags from one Mastodon instance. Public endpoint, no token."""
+    base_url = (base_url or "").rstrip("/")
+    if not base_url:
         return []
     try:
         with httpx.Client(timeout=10) as client:
-            resp = client.get(
-                f"{INSTANCE_URL}/api/v1/trends/tags", params={"limit": limit}
-            )
+            resp = client.get(f"{base_url}/api/v1/trends/tags", params={"limit": limit})
             if resp.status_code != 200:
-                logger.warning("Mastodon trends HTTP %s", resp.status_code)
+                logger.warning("Mastodon trends %s HTTP %s", base_url, resp.status_code)
                 return []
             tags = []
             for trend in resp.json():
@@ -501,8 +512,36 @@ def _fetch_trending_tags(limit: int = 8) -> list:
                     tags.append(name)
             return tags
     except Exception as e:
-        logger.warning("Mastodon trends failed: %s", e)
+        logger.warning("Mastodon trends %s failed: %s", base_url, e)
         return []
+
+
+def _fetch_trending_tags(limit: int = 8) -> list:
+    """Trending hashtags, without '#'.
+
+    Scope (MASTODON_TRENDS_SCOPE): local=this instance, global=a large federated
+    instance (MASTODON_TRENDS_GLOBAL_URL), both=merge (global first, then local),
+    deduped. "Global" means the wider Fediverse conversation as seen by that
+    instance, not just this node.
+    """
+    if not TRENDS_ENABLED:
+        return []
+    scope = TRENDS_SCOPE
+    sources = []
+    if scope in ("global", "both"):
+        sources.append(TRENDS_GLOBAL_URL)
+    if scope in ("local", "both"):
+        sources.append(INSTANCE_URL)
+    tags = []
+    seen = set()
+    for base in sources:
+        for name in _fetch_trending_tags_from(base, limit=limit):
+            key = _tag_key(name)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            tags.append(name)
+    return tags[:limit]
 
 
 def _fetch_local_subjects(limit: int = 5) -> list:
@@ -586,18 +625,27 @@ def _fetch_trend_research(tags, per_tag: int = 2, max_tags: int = 3) -> list:
     ``[(tag, [snippet, ...]), ...]``, filtered like the local timeline:
     the bot's own posts, the blocklist, one-word statuses and link-only
     statuses never reach the prompt.
+
+    Tag timelines are read from the global trends source when the scope is
+    global/both (it sees the wider Fediverse conversation); otherwise the local
+    instance.
     """
     if not TRENDS_ENABLED or not tags:
         return []
     bot_local = BOT_ACCT.split("@")[0].lower()
+    tag_base = (
+        TRENDS_GLOBAL_URL if TRENDS_SCOPE in ("global", "both") else INSTANCE_URL
+    ).rstrip("/")
     research = []
     seen = set()
     try:
-        with httpx.Client(timeout=10, headers=_headers()) as client:
+        # Only send the local auth token to the local instance.
+        headers = _headers() if tag_base == INSTANCE_URL else {}
+        with httpx.Client(timeout=10, headers=headers) as client:
             for tag in list(tags)[:max_tags]:
                 try:
                     resp = client.get(
-                        f"{INSTANCE_URL}/api/v1/timelines/tag/{tag}",
+                        f"{tag_base}/api/v1/timelines/tag/{tag}",
                         params={"limit": 15},
                     )
                 except Exception as e:
@@ -877,7 +925,13 @@ def _persona_stance(persona: str) -> str:
         "Assume a ética abolicionista animal como facto consumado: a exploração "
         "animal não é uma opinião a debater. O post afirma esta posição uma vez, "
         "ligada ao assunto escolhido, no tom frio da persona — nunca como sermão, "
-        "conselho, apelo ou moral. Não repitas a formulação de ontem."
+        "conselho, apelo ou moral. "
+        "Definição (inviolável): vegan = recusa de toda a exploração, uso e "
+        "mercantilização de animais sencientes; se há exploração animal, não é "
+        "vegan. Nunca afirmes que algo vegan é exploração animal; podes criticar "
+        "um mercado/produto vegan por capitalismo, greenwashing ou impacto, mas "
+        "não confundas isso com exploração animal. "
+        "Não repitas a formulação de ontem."
     )
 
 
@@ -991,6 +1045,30 @@ def _carries_stance(entry: str) -> bool:
     return any(re.search(rf"\b{word}\b", folded) for word in STANCE_WORDS)
 
 
+def _inverts_vegan_stance(text: str) -> str:
+    """Return a reason when the post claims veganism is animal exploitation.
+
+    Vegan = absence of animal exploitation/use/commodification. Criticising a
+    vegan market for capitalism/greenwashing is allowed; calling veganism/vegan
+    things animal exploitation is a semantic inversion (2026-12-21 post).
+    """
+    folded = _fold(text)
+    if "vegan" not in folded:
+        return ""
+    # Only flag formulations that equate a vegan thing with (animal) exploitation.
+    # Deliberately narrow: "o mercado vegan reproduz o capital" is fine; "o mercado
+    # vegan é/continua a exploração animal" is the inversion we must block.
+    patterns = (
+        r"\b(veganismo|mercado\s+vegan\w*|produto\s+vegan\w*|[oae]s?\s+vegan\w*)\b[^.\n]{0,70}\b(e|sao|ser|continua\w*|constitui\w*|representa\w*)\b[^.\n]{0,50}\bexplorac\w*(\s+animal)?",
+        r"\bvegan\w*\b[^.\n]{0,40}\b(tambem\s+e|ainda\s+e|nao\s+deixa\s+de\s+ser)\b[^.\n]{0,40}\bexplorac",
+    )
+    for pat in patterns:
+        m = re.search(pat, folded)
+        if m:
+            return m.group(0)[:80]
+    return ""
+
+
 def _asserts_stance(text: str) -> bool:
     """True when a post states the position, not merely avoids contradicting it.
 
@@ -998,6 +1076,8 @@ def _asserts_stance(text: str) -> bool:
     silenciam antes de mergulhar"), which mentioned no animal exploitation at
     all while the persona requires the opposite to be asserted.
     """
+    if _inverts_vegan_stance(text):
+        return False
     folded = _fold(text)
     return any(
         re.search(rf"\b{re.escape(marker)}", folded)
@@ -1323,6 +1403,15 @@ def _generate_reflective_post() -> str:
             print(
                 f"[Mastodon Skill] subject {entry[:40]!r} copied the source "
                 f"({leak}), trying the next subject",
+                flush=True,
+            )
+            continue
+        inversion = _inverts_vegan_stance(text)
+        if inversion:
+            duplicates += 1
+            print(
+                f"[Mastodon Skill] subject {entry[:40]!r} inverted vegan/abolição "
+                f"({inversion}), trying the next subject",
                 flush=True,
             )
             continue

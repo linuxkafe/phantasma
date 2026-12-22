@@ -606,12 +606,21 @@ class Config:
         cfg.mastodon_post_enabled = os.getenv("MASTODON_POST_ENABLED", "true").lower() in (
             "1", "true", "yes",
         )
-        # Daily-post variety. Trends feed the prompt from the instance's own
-        # trending tags; candidates are generated and the least repetitive one
-        # wins (CPU inference is slow, so 2 is the practical default).
+        # Daily-post variety. Trends feed the prompt from trending tags; candidates
+        # are generated and the least repetitive one wins (CPU inference is slow, so
+        # 2 is the practical default). mastodon_trends_scope=local|global|both: local
+        # reads this instance (and its aggregated timeline); global reads a large
+        # federated instance's trends so the subject can be what the Fediverse is
+        # talking about, not just this node.
         cfg.mastodon_trends_enabled = os.getenv(
             "MASTODON_TRENDS_ENABLED", "true"
         ).lower() in ("1", "true", "yes")
+        cfg.mastodon_trends_scope = os.getenv("MASTODON_TRENDS_SCOPE", "both").strip().lower()
+        if cfg.mastodon_trends_scope not in ("local", "global", "both"):
+            cfg.mastodon_trends_scope = "both"
+        cfg.mastodon_trends_global_url = os.getenv(
+            "MASTODON_TRENDS_GLOBAL_URL", "https://mastodon.social"
+        ).rstrip("/")
         cfg.mastodon_post_candidates = int(os.getenv("MASTODON_POST_CANDIDATES", "2"))
         # Memory and FlyBrain are ONE store, not two files that happen to agree.
         # `src/brain/memory_graph.py` writes memory_graph through DB_PATH while
@@ -1086,6 +1095,8 @@ MASTODON_POLL_INTERVAL = config.mastodon_poll_interval
 MASTODON_POST_HOUR = config.mastodon_post_hour
 MASTODON_POST_ENABLED = config.mastodon_post_enabled
 MASTODON_TRENDS_ENABLED = config.mastodon_trends_enabled
+MASTODON_TRENDS_SCOPE = config.mastodon_trends_scope
+MASTODON_TRENDS_GLOBAL_URL = config.mastodon_trends_global_url
 MASTODON_POST_CANDIDATES = config.mastodon_post_candidates
 RECORD_SECONDS = 7
 OLLAMA_CONTEXT_SIZE = config.llm.context_size
