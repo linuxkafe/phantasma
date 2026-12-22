@@ -928,9 +928,7 @@ def _persona_stance(persona: str) -> str:
         "conselho, apelo ou moral. "
         "Definição (inviolável): vegan = recusa de toda a exploração, uso e "
         "mercantilização de animais sencientes; se há exploração animal, não é "
-        "vegan. Nunca afirmes que algo vegan é exploração animal; podes criticar "
-        "um mercado/produto vegan por capitalismo, greenwashing ou impacto, mas "
-        "não confundas isso com exploração animal. "
+        "vegan. Nunca afirmes que algo vegan é exploração animal. "
         "Não repitas a formulação de ontem."
     )
 
@@ -1049,7 +1047,7 @@ def _inverts_vegan_stance(text: str) -> str:
     """Return a reason when the post claims veganism is animal exploitation.
 
     Vegan = absence of animal exploitation/use/commodification. Criticising a
-    vegan market for capitalism/greenwashing is allowed; calling veganism/vegan
+    vegan market for other reasons is allowed; calling veganism/vegan
     things animal exploitation is a semantic inversion (2026-12-21 post).
     """
     folded = _fold(text)
